@@ -1,0 +1,1477 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>실시간 소음 측정기 (데시벨 측정기)</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <style>
+    :root {
+      --bg-base: #0b1120;
+      --bg-card: #131c31;
+      --bg-card-soft: #1a2640;
+      --border-subtle: rgba(148, 163, 184, 0.16);
+      --text-main: #f8fafc;
+      --text-muted: #94a3b8;
+      --accent-quiet: #10b981;
+      --accent-moderate: #facc15;
+      --accent-loud: #f97316;
+      --accent-danger: #ef4444;
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      min-height: 100%;
+      background:
+        radial-gradient(circle at 18% 0%, rgba(16, 185, 129, 0.12), transparent 36%),
+        radial-gradient(circle at 86% 12%, rgba(56, 189, 248, 0.10), transparent 34%),
+        var(--bg-base);
+      color: var(--text-main);
+      font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Pretendard", "Noto Sans KR", "Inter", "Segoe UI", Roboto, sans-serif;
+    }
+
+    .card {
+      background: linear-gradient(180deg, rgba(26, 38, 64, 0.72), rgba(19, 28, 49, 0.92));
+      border: 1px solid var(--border-subtle);
+      box-shadow: 0 12px 32px rgba(2, 6, 23, 0.42);
+      backdrop-filter: blur(10px);
+    }
+
+    .tabular-nums {
+      font-variant-numeric: tabular-nums;
+    }
+
+    .gauge-arc-active {
+      transition: stroke-dashoffset 120ms ease-out, stroke 200ms ease;
+    }
+
+    .gauge-dot {
+      transition: transform 120ms ease-out, fill 200ms ease;
+    }
+
+    .pulse-dot {
+      animation: pulseRing 1.8s ease-in-out infinite;
+    }
+
+    @keyframes pulseRing {
+      0%, 100% {
+        transform: scale(1);
+        opacity: 1;
+      }
+      50% {
+        transform: scale(1.28);
+        opacity: 0.7;
+      }
+    }
+
+    /* Custom range slider */
+    input[type="range"].offset-slider {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 100%;
+      height: 8px;
+      border-radius: 9999px;
+      background: linear-gradient(90deg, #334155 0%, #38bdf8 50%, #334155 100%);
+      outline: none;
+    }
+
+    input[type="range"].offset-slider::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 24px;
+      height: 24px;
+      border-radius: 9999px;
+      background: #f8fafc;
+      border: 3px solid #38bdf8;
+      box-shadow: 0 2px 10px rgba(0, 0, 0, 0.45);
+      cursor: pointer;
+    }
+
+    input[type="range"].offset-slider::-moz-range-thumb {
+      width: 24px;
+      height: 24px;
+      border-radius: 9999px;
+      background: #f8fafc;
+      border: 3px solid #38bdf8;
+      box-shadow: 0 2px 10px rgba(0, 0, 0, 0.45);
+      cursor: pointer;
+    }
+
+    .soft-scrollbar::-webkit-scrollbar {
+      height: 4px;
+    }
+    .soft-scrollbar::-webkit-scrollbar-thumb {
+      background: rgba(148, 163, 184, 0.3);
+      border-radius: 9999px;
+    }
+  </style>
+</head>
+<body class="antialiased">
+  <div class="mx-auto w-full max-w-md px-3.5 py-4 sm:py-6 flex flex-col gap-3.5">
+
+    <!-- Header -->
+    <header class="flex items-start justify-between gap-2">
+      <div class="min-w-0">
+        <h1 class="text-lg sm:text-xl font-bold tracking-tight text-slate-50 leading-tight">
+          실시간 소음 측정기
+        </h1>
+        <p class="text-[11px] text-slate-400 mt-0.5 leading-snug">
+          참고용 추정치 · 스마트폰 마이크는 정밀 계측기가 아닙니다
+        </p>
+      </div>
+
+      <button
+        id="statusBadge"
+        type="button"
+        class="shrink-0 inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold border border-slate-600/60 bg-slate-800/80 text-slate-200 transition-colors"
+        title="마이크 상태 및 권한 도움말 보기"
+      >
+        <span id="statusDot" class="w-2 h-2 rounded-full bg-slate-400"></span>
+        <span id="statusText">권한 대기</span>
+      </button>
+    </header>
+
+    <!-- Permission / Blocked / Help Alert Banner (shown on error or toggled) -->
+    <section
+      id="helpPanel"
+      class="hidden rounded-2xl border border-amber-400/35 bg-amber-500/10 p-3.5 text-xs text-slate-200 shadow-lg"
+      aria-live="polite"
+    >
+      <div class="flex items-start justify-between gap-2">
+        <div class="flex items-center gap-2 font-semibold text-amber-300">
+          <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 9v4"></path>
+            <path d="M12 17h.01"></path>
+            <path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0Z"></path>
+          </svg>
+          <span id="helpTitle">마이크 권한 확인이 필요합니다</span>
+        </div>
+        <button
+          id="closeHelpBtn"
+          type="button"
+          class="text-slate-400 hover:text-slate-100 p-0.5 rounded-md"
+          aria-label="도움말 닫기"
+        >
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+            <path d="M18 6 6 18M6 6l12 12"></path>
+          </svg>
+        </button>
+      </div>
+
+      <p id="helpReason" class="mt-2 text-slate-300 leading-relaxed">
+        브라우저 또는 앱 미리보기 창에서 마이크 접근이 제한될 수 있습니다. 아래 방법을 확인하거나 데모 모드로 바로 체험해 보세요.
+      </p>
+
+      <ol class="mt-2.5 space-y-1.5 text-[11px] text-slate-300 list-decimal list-inside leading-relaxed">
+        <li><strong class="text-slate-100">브라우저 권한 허용:</strong> 주소창 왼쪽 설정/자물쇠 아이콘 → <span class="text-amber-200">마이크 허용</span> 선택 후 페이지를 새로고침하세요.</li>
+        <li><strong class="text-slate-100">미리보기 창 차단 시:</strong> 앱 내부 미리보기 창에서는 정책상 마이크가 막힐 수 있습니다. HTML 파일을 내려받아 <span class="text-amber-200">독립 HTTPS 페이지(새 창)</span>에서 열어 보세요.</li>
+        <li><strong class="text-slate-100">모바일 기기 설정:</strong> 기기 설정 → 앱 → 브라우저(Chrome/Safari/삼성 인터넷) → 마이크 권한이 켜져 있는지 확인하세요.</li>
+      </ol>
+
+      <div class="mt-3 flex flex-wrap gap-2">
+        <button
+          id="helpRetryBtn"
+          type="button"
+          class="flex-1 min-w-[120px] rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600/80 px-3 py-2 text-xs font-semibold text-slate-100 transition-colors"
+        >
+          마이크 다시 요청
+        </button>
+        <button
+          id="helpDemoBtn"
+          type="button"
+          class="flex-1 min-w-[120px] rounded-xl bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/50 px-3 py-2 text-xs font-semibold text-sky-200 transition-colors"
+        >
+          데모 모드로 체험
+        </button>
+      </div>
+    </section>
+
+    <!-- Main Gauge Card -->
+    <main class="card rounded-3xl p-4 sm:p-5 flex flex-col items-center">
+      <!-- SVG Semi-Circular Gauge -->
+      <div class="relative w-full max-w-[300px] aspect-[1.85/1] flex items-end justify-center">
+        <svg id="gaugeSvg" viewBox="0 0 300 175" class="w-full h-full overflow-visible" role="img" aria-label="데시벨 게이지">
+          <defs>
+            <linearGradient id="gaugeTrackGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+              <stop offset="0%" stop-color="#10b981" stop-opacity="0.28" />
+              <stop offset="38%" stop-color="#facc15" stop-opacity="0.28" />
+              <stop offset="66%" stop-color="#f97316" stop-opacity="0.28" />
+              <stop offset="100%" stop-color="#ef4444" stop-opacity="0.32" />
+            </linearGradient>
+            <filter id="glow" x="-30%" y="-30%" width="160%" height="160%">
+              <feGaussianBlur stdDeviation="3.5" result="blur" />
+              <feMerge>
+                <feMergeNode in="blur" />
+                <feMergeNode in="SourceGraphic" />
+              </feMerge>
+            </filter>
+          </defs>
+
+          <!-- Background Track -->
+          <path
+            d="M 30 148 A 120 120 0 0 1 270 148"
+            fill="none"
+            stroke="url(#gaugeTrackGrad)"
+            stroke-width="20"
+            stroke-linecap="round"
+          />
+
+          <!-- Tick labels -->
+          <text x="20" y="169" fill="#64748b" font-size="11" text-anchor="middle" font-weight="600">0</text>
+          <text x="64" y="65" fill="#64748b" font-size="11" text-anchor="middle" font-weight="600">30</text>
+          <text x="150" y="16" fill="#64748b" font-size="11" text-anchor="middle" font-weight="600">60</text>
+          <text x="236" y="65" fill="#64748b" font-size="11" text-anchor="middle" font-weight="600">90</text>
+          <text x="278" y="169" fill="#64748b" font-size="11" text-anchor="middle" font-weight="600">120</text>
+
+          <!-- Active Arc -->
+          <path
+            id="gaugeActiveArc"
+            class="gauge-arc-active"
+            d="M 30 148 A 120 120 0 0 1 270 148"
+            fill="none"
+            stroke="#10b981"
+            stroke-width="20"
+            stroke-linecap="round"
+            stroke-dasharray="376.99"
+            stroke-dashoffset="376.99"
+            filter="url(#glow)"
+          />
+
+          <!-- Indicator Dot -->
+          <circle
+            id="gaugeDot"
+            class="gauge-dot"
+            cx="30"
+            cy="148"
+            r="6"
+            fill="#f8fafc"
+            stroke="#0b1120"
+            stroke-width="2.5"
+          />
+        </svg>
+
+        <!-- Big numeric readout centered in arc -->
+        <div class="absolute inset-x-0 bottom-0 flex flex-col items-center pb-0.5 pointer-events-none">
+          <div class="flex items-baseline gap-1.5">
+            <span
+              id="currentDbBig"
+              class="tabular-nums text-[56px] sm:text-[62px] font-extrabold leading-none tracking-tight text-slate-100 transition-colors"
+            >--.-</span>
+            <span class="text-lg font-bold text-slate-400">dB</span>
+          </div>
+          <div
+            id="levelBadge"
+            class="mt-2 inline-flex items-center gap-1.5 rounded-full px-3 py-0.5 text-xs font-bold bg-slate-800/90 text-slate-300 border border-slate-700/80 transition-colors"
+          >
+            측정 대기
+          </div>
+        </div>
+      </div>
+
+      <!-- Lifestyle Noise Comparison -->
+      <div class="mt-4 w-full rounded-2xl bg-slate-900/70 border border-slate-700/60 px-3.5 py-2.5 flex items-center gap-3">
+        <div id="compareIconWrap" class="w-9 h-9 rounded-xl bg-slate-800 flex items-center justify-center shrink-0 text-slate-300">
+          <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"></path>
+            <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
+            <line x1="12" x2="12" y1="19" y2="22"></line>
+          </svg>
+        </div>
+        <div class="min-w-0 flex-1">
+          <p class="text-[11px] font-medium text-slate-400">생활 소음 비교</p>
+          <p id="compareText" class="text-sm font-semibold text-slate-100 truncate">
+            측정을 시작하면 주변 소음 수준을 비교해 줍니다
+          </p>
+        </div>
+      </div>
+
+      <!-- Primary Controls -->
+      <div class="mt-4 w-full grid grid-cols-2 gap-2.5">
+        <button
+          id="toggleMeasureBtn"
+          type="button"
+          class="inline-flex items-center justify-center gap-2 rounded-2xl bg-emerald-500 hover:bg-emerald-400 active:scale-[0.98] text-slate-950 font-bold text-sm py-3.5 px-4 transition-all shadow-lg shadow-emerald-500/20"
+        >
+          <svg id="toggleMeasureIcon" class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M8 5v14l11-7z"></path>
+          </svg>
+          <span id="toggleMeasureLabel">측정 시작</span>
+        </button>
+
+        <button
+          id="resetBtn"
+          type="button"
+          class="inline-flex items-center justify-center gap-2 rounded-2xl bg-slate-800 hover:bg-slate-700 active:scale-[0.98] border border-slate-600/70 text-slate-100 font-semibold text-sm py-3.5 px-4 transition-all"
+        >
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 12a9 9 0 1 0 3-6.7L3 8"></path>
+            <path d="M3 3v5h5"></path>
+          </svg>
+          <span>기록 초기화</span>
+        </button>
+      </div>
+
+      <!-- Demo Mode Toggle Row -->
+      <div class="mt-3 w-full flex items-center justify-between gap-2 rounded-2xl bg-slate-900/55 border border-slate-700/50 px-3.5 py-2.5">
+        <div class="min-w-0">
+          <div class="text-xs font-semibold text-slate-100 flex items-center gap-1.5">
+            <span>데모(시뮬레이션) 모드</span>
+            <span id="demoPill" class="hidden rounded-full bg-sky-500/20 text-sky-300 border border-sky-400/40 px-1.5 py-0.2 text-[10px] font-bold">ON</span>
+          </div>
+          <p class="text-[11px] text-slate-400 mt-0.5">마이크가 차단되어도 그래프와 기능을 체험할 수 있습니다</p>
+        </div>
+
+        <button
+          id="demoToggleBtn"
+          type="button"
+          role="switch"
+          aria-checked="false"
+          aria-label="데모 모드 전환"
+          class="relative inline-flex h-7 w-12 shrink-0 items-center rounded-full bg-slate-700 transition-colors focus:outline-none focus:ring-2 focus:ring-sky-400/60"
+        >
+          <span
+            id="demoToggleKnob"
+            class="inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform translate-x-1"
+          ></span>
+        </button>
+      </div>
+
+      <!-- Demo Scenario Chips (visible when Demo Mode ON) -->
+      <div id="demoScenarios" class="hidden mt-2.5 w-full flex gap-1.5 overflow-x-auto soft-scrollbar pb-1">
+        <button type="button" data-scenario="auto" class="scenario-chip shrink-0 rounded-full px-3 py-1 text-[11px] font-semibold border transition-colors bg-sky-500/25 border-sky-400/60 text-sky-200">
+          자동 변동
+        </button>
+        <button type="button" data-scenario="library" class="scenario-chip shrink-0 rounded-full px-3 py-1 text-[11px] font-semibold border transition-colors bg-slate-800/80 border-slate-700 text-slate-300">
+          도서관 (~34dB)
+        </button>
+        <button type="button" data-scenario="talk" class="scenario-chip shrink-0 rounded-full px-3 py-1 text-[11px] font-semibold border transition-colors bg-slate-800/80 border-slate-700 text-slate-300">
+          일반 대화 (~60dB)
+        </button>
+        <button type="button" data-scenario="restaurant" class="scenario-chip shrink-0 rounded-full px-3 py-1 text-[11px] font-semibold border transition-colors bg-slate-800/80 border-slate-700 text-slate-300">
+          시끄러운 식당 (~74dB)
+        </button>
+        <button type="button" data-scenario="subway" class="scenario-chip shrink-0 rounded-full px-3 py-1 text-[11px] font-semibold border transition-colors bg-slate-800/80 border-slate-700 text-slate-300">
+          지하철 (~86dB)
+        </button>
+      </div>
+    </main>
+
+    <!-- Statistics Grid -->
+    <section class="grid grid-cols-4 gap-2" aria-label="데시벨 통계">
+      <div class="card rounded-2xl p-2.5 text-center">
+        <div class="text-[11px] font-medium text-slate-400">현재</div>
+        <div id="statCurrent" class="tabular-nums text-base sm:text-lg font-bold text-slate-100 mt-0.5">--</div>
+        <div class="text-[10px] text-slate-500">dB</div>
+      </div>
+      <div class="card rounded-2xl p-2.5 text-center">
+        <div class="text-[11px] font-medium text-slate-400">최소</div>
+        <div id="statMin" class="tabular-nums text-base sm:text-lg font-bold text-emerald-400 mt-0.5">--</div>
+        <div class="text-[10px] text-slate-500">dB</div>
+      </div>
+      <div class="card rounded-2xl p-2.5 text-center">
+        <div class="text-[11px] font-medium text-slate-400">최대</div>
+        <div id="statMax" class="tabular-nums text-base sm:text-lg font-bold text-rose-400 mt-0.5">--</div>
+        <div class="text-[10px] text-slate-500">dB</div>
+      </div>
+      <div class="card rounded-2xl p-2.5 text-center">
+        <div class="text-[11px] font-medium text-slate-400">평균</div>
+        <div id="statAvg" class="tabular-nums text-base sm:text-lg font-bold text-sky-400 mt-0.5">--</div>
+        <div class="text-[10px] text-slate-500">dB</div>
+      </div>
+    </section>
+
+    <!-- Real-time Trend Graph -->
+    <section class="card rounded-3xl p-4">
+      <div class="flex items-center justify-between gap-2 mb-2.5">
+        <div class="flex items-center gap-2">
+          <h2 class="text-sm font-bold text-slate-100">실시간 소음 추이</h2>
+          <span id="liveIndicator" class="hidden inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-300">
+            <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 pulse-dot"></span>
+            LIVE
+          </span>
+        </div>
+        <div class="text-[11px] tabular-nums text-slate-400">
+          측정 시간 <span id="elapsedTime" class="font-semibold text-slate-200">00:00</span>
+        </div>
+      </div>
+
+      <div class="relative h-44 w-full rounded-2xl bg-slate-950/65 border border-slate-800/90 overflow-hidden">
+        <canvas id="trendCanvas" class="w-full h-full block"></canvas>
+      </div>
+    </section>
+
+    <!-- Calibration Offset Slider -->
+    <section class="card rounded-3xl p-4">
+      <div class="flex items-center justify-between gap-2">
+        <div>
+          <h2 class="text-sm font-bold text-slate-100">보정 오프셋 설정</h2>
+          <p class="text-[11px] text-slate-400 mt-0.5">기기별 마이크 감도 차이를 ±dB로 조정하세요</p>
+        </div>
+        <div class="flex items-center gap-2">
+          <span id="offsetValue" class="tabular-nums text-sm font-extrabold text-sky-300 min-w-[54px] text-right">0 dB</span>
+          <button
+            id="offsetResetBtn"
+            type="button"
+            class="rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 px-2 py-1 text-[10px] font-semibold text-slate-300 transition-colors"
+          >
+            0으로
+          </button>
+        </div>
+      </div>
+
+      <div class="mt-3.5">
+        <input
+          id="offsetSlider"
+          type="range"
+          min="-30"
+          max="30"
+          step="1"
+          value="0"
+          class="offset-slider"
+          aria-label="데시벨 보정 오프셋"
+        />
+        <div class="flex justify-between text-[10px] text-slate-500 mt-1.5 tabular-nums font-medium">
+          <span>-30 dB</span>
+          <span>-15 dB</span>
+          <span>0 dB</span>
+          <span>+15 dB</span>
+          <span>+30 dB</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- Compact Color Legend & Reference -->
+    <section class="card rounded-3xl p-4">
+      <div class="flex items-center justify-between gap-2 mb-2.5">
+        <h2 class="text-sm font-bold text-slate-100">소음 기준 안내</h2>
+        <button
+          id="openHelpBtn"
+          type="button"
+          class="text-[11px] font-semibold text-sky-300 hover:text-sky-200 underline underline-offset-2"
+        >
+          마이크 권한 도움말
+        </button>
+      </div>
+
+      <div class="grid grid-cols-2 gap-2 text-xs">
+        <div class="rounded-xl bg-emerald-500/10 border border-emerald-500/25 p-2.5">
+          <div class="flex items-center justify-between">
+            <span class="font-bold text-emerald-300">조용함</span>
+            <span class="tabular-nums text-[11px] text-emerald-200/80">&lt; 45 dB</span>
+          </div>
+          <p class="text-[11px] text-slate-300 mt-1">침실, 조용한 도서관</p>
+        </div>
+
+        <div class="rounded-xl bg-yellow-400/10 border border-yellow-400/25 p-2.5">
+          <div class="flex items-center justify-between">
+            <span class="font-bold text-yellow-300">보통</span>
+            <span class="tabular-nums text-[11px] text-yellow-200/80">45–64 dB</span>
+          </div>
+          <p class="text-[11px] text-slate-300 mt-1">사무실, 일반 대화</p>
+        </div>
+
+        <div class="rounded-xl bg-orange-500/10 border border-orange-500/25 p-2.5">
+          <div class="flex items-center justify-between">
+            <span class="font-bold text-orange-300">시끄러움</span>
+            <span class="tabular-nums text-[11px] text-orange-200/80">65–79 dB</span>
+          </div>
+          <p class="text-[11px] text-slate-300 mt-1">식당, 청소기, 도로변</p>
+        </div>
+
+        <div class="rounded-xl bg-rose-500/10 border border-rose-500/25 p-2.5">
+          <div class="flex items-center justify-between">
+            <span class="font-bold text-rose-300">매우 시끄러움</span>
+            <span class="tabular-nums text-[11px] text-rose-200/80">80 dB+</span>
+          </div>
+          <p class="text-[11px] text-slate-300 mt-1">지하철, 공사장, 콘서트</p>
+        </div>
+      </div>
+    </section>
+
+    <footer class="text-center text-[10px] text-slate-500 pb-2 leading-relaxed">
+      음성 데이터는 기기 브라우저 안에서만 실시간 계산되며 외부 서버로 전송·저장되지 않습니다.
+    </footer>
+  </div>
+
+  <!-- In-page toast -->
+  <div
+    id="toast"
+    class="pointer-events-none fixed bottom-5 left-1/2 -translate-x-1/2 z-50 rounded-full bg-slate-900/95 border border-slate-600/80 px-4 py-2 text-xs font-semibold text-slate-100 shadow-2xl opacity-0 transition-opacity duration-200 whitespace-nowrap"
+  ></div>
+
+  <script>
+    (() => {
+      // Constants
+      const ARC_LENGTH = 376.99; // Approx length of M 30 148 A 120 120 0 0 1 270 148
+      const MAX_HISTORY = 120;
+      const STORAGE_KEY_OFFSET = "db_meter_offset_v1";
+      const SAMPLE_INTERVAL_MS = 100; // 10 Hz for smooth stats & graph
+
+      // State
+      const state = {
+        mode: "idle", // "idle" | "mic" | "demo"
+        isRunning: false,
+        permissionState: "prompt", // "prompt" | "requesting" | "granted" | "denied" | "unsupported"
+        calibrationOffset: loadOffset(),
+        currentDb: null,
+        smoothedDb: null,
+        minDb: null,
+        maxDb: null,
+        sumDb: 0,
+        sampleCount: 0,
+        history: [], // array of numbers (0..120)
+        demoScenario: "auto",
+        demoPhase: 0,
+        elapsedMs: 0,
+        lastTickAt: 0,
+        lastSampleAt: 0,
+        audioCtx: null,
+        analyser: null,
+        mediaStream: null,
+        timeDataFloat: null,
+        timeDataByte: null,
+        rafId: null,
+        toastTimer: null,
+      };
+
+      // DOM Elements
+      const statusBadge = document.getElementById("statusBadge");
+      const statusDot = document.getElementById("statusDot");
+      const statusText = document.getElementById("statusText");
+      const helpPanel = document.getElementById("helpPanel");
+      const helpTitle = document.getElementById("helpTitle");
+      const helpReason = document.getElementById("helpReason");
+      const closeHelpBtn = document.getElementById("closeHelpBtn");
+      const openHelpBtn = document.getElementById("openHelpBtn");
+      const helpRetryBtn = document.getElementById("helpRetryBtn");
+      const helpDemoBtn = document.getElementById("helpDemoBtn");
+
+      const gaugeActiveArc = document.getElementById("gaugeActiveArc");
+      const gaugeDot = document.getElementById("gaugeDot");
+      const currentDbBig = document.getElementById("currentDbBig");
+      const levelBadge = document.getElementById("levelBadge");
+      const compareIconWrap = document.getElementById("compareIconWrap");
+      const compareText = document.getElementById("compareText");
+
+      const toggleMeasureBtn = document.getElementById("toggleMeasureBtn");
+      const toggleMeasureIcon = document.getElementById("toggleMeasureIcon");
+      const toggleMeasureLabel = document.getElementById("toggleMeasureLabel");
+      const resetBtn = document.getElementById("resetBtn");
+
+      const demoToggleBtn = document.getElementById("demoToggleBtn");
+      const demoToggleKnob = document.getElementById("demoToggleKnob");
+      const demoPill = document.getElementById("demoPill");
+      const demoScenarios = document.getElementById("demoScenarios");
+      const scenarioButtons = Array.from(document.querySelectorAll(".scenario-chip"));
+
+      const statCurrent = document.getElementById("statCurrent");
+      const statMin = document.getElementById("statMin");
+      const statMax = document.getElementById("statMax");
+      const statAvg = document.getElementById("statAvg");
+
+      const liveIndicator = document.getElementById("liveIndicator");
+      const elapsedTime = document.getElementById("elapsedTime");
+      const trendCanvas = document.getElementById("trendCanvas");
+      const ctx = trendCanvas.getContext("2d");
+
+      const offsetSlider = document.getElementById("offsetSlider");
+      const offsetValue = document.getElementById("offsetValue");
+      const offsetResetBtn = document.getElementById("offsetResetBtn");
+      const toastEl = document.getElementById("toast");
+
+      // Safe storage helpers
+      function loadOffset() {
+        try {
+          const raw = localStorage.getItem(STORAGE_KEY_OFFSET);
+          if (raw === null) return 0;
+          const num = parseInt(raw, 10);
+          if (Number.isNaN(num)) return 0;
+          return Math.max(-30, Math.min(30, num));
+        } catch (e) {
+          return 0;
+        }
+      }
+
+      function saveOffset(val) {
+        try {
+          localStorage.setItem(STORAGE_KEY_OFFSET, String(val));
+        } catch (e) {
+          // ignore storage restrictions
+        }
+      }
+
+      function showToast(msg) {
+        if (!toastEl) return;
+        toastEl.textContent = msg;
+        toastEl.classList.remove("opacity-0");
+        toastEl.classList.add("opacity-100");
+        if (state.toastTimer) clearTimeout(state.toastTimer);
+        state.toastTimer = setTimeout(() => {
+          toastEl.classList.remove("opacity-100");
+          toastEl.classList.add("opacity-0");
+        }, 2300);
+      }
+
+      function clamp(val, min, max) {
+        return Math.max(min, Math.min(max, val));
+      }
+
+      function getLevelMeta(db) {
+        if (db === null || Number.isNaN(db)) {
+          return {
+            label: "측정 대기",
+            color: "#64748b",
+            textClass: "text-slate-100",
+            badgeBg: "bg-slate-800/90",
+            badgeText: "text-slate-300",
+            badgeBorder: "border-slate-700/80",
+            iconBg: "bg-slate-800",
+            compare: "측정을 시작하면 주변 소음 수준을 비교해 줍니다",
+            icon: "mic",
+          };
+        }
+
+        let compare = "나뭇잎 스치는 소리 · 매우 조용한 침실";
+        let icon = "moon";
+
+        if (db < 30) {
+          compare = "나뭇잎 스치는 소리 · 아주 조용한 침실";
+          icon = "moon";
+        } else if (db < 40) {
+          compare = "조용한 도서관 · 속삭이는 소리";
+          icon = "book";
+        } else if (db < 50) {
+          compare = "조용한 주택가 실내 · 냉장고 모터 소리";
+          icon = "home";
+        } else if (db < 60) {
+          compare = "일반 사무실 · 잔잔한 빗소리";
+          icon = "briefcase";
+        } else if (db < 70) {
+          compare = "일반 대화 · TV 시청 소리";
+          icon = "chat";
+        } else if (db < 80) {
+          compare = "시끄러운 식당 · 진공청소기 소리";
+          icon = "utensils";
+        } else if (db < 90) {
+          compare = "지하철 내부 · 혼잡한 도로변 소음";
+          icon = "train";
+        } else if (db < 100) {
+          compare = "공사장 소음 · 큰 트럭 경적 수준";
+          icon = "alert";
+        } else {
+          compare = "콘서트장 · 비행기 이륙 수준 (청력 보호 주의)";
+          icon = "alert";
+        }
+
+        if (db < 45) {
+          return {
+            label: "조용함",
+            color: "#10b981",
+            textClass: "text-emerald-300",
+            badgeBg: "bg-emerald-500/15",
+            badgeText: "text-emerald-300",
+            badgeBorder: "border-emerald-400/40",
+            iconBg: "bg-emerald-500/15 text-emerald-300",
+            compare,
+            icon,
+          };
+        }
+        if (db < 65) {
+          return {
+            label: "보통",
+            color: "#facc15",
+            textClass: "text-yellow-300",
+            badgeBg: "bg-yellow-400/15",
+            badgeText: "text-yellow-300",
+            badgeBorder: "border-yellow-400/40",
+            iconBg: "bg-yellow-400/15 text-yellow-300",
+            compare,
+            icon,
+          };
+        }
+        if (db < 80) {
+          return {
+            label: "시끄러움",
+            color: "#f97316",
+            textClass: "text-orange-300",
+            badgeBg: "bg-orange-500/15",
+            badgeText: "text-orange-300",
+            badgeBorder: "border-orange-400/40",
+            iconBg: "bg-orange-500/15 text-orange-300",
+            compare,
+            icon,
+          };
+        }
+        return {
+          label: "매우 시끄러움",
+          color: "#ef4444",
+          textClass: "text-rose-400",
+          badgeBg: "bg-rose-500/15",
+          badgeText: "text-rose-300",
+          badgeBorder: "border-rose-400/45",
+          iconBg: "bg-rose-500/15 text-rose-300",
+          compare,
+          icon,
+        };
+      }
+
+      function getIconSvg(name) {
+        switch (name) {
+          case "moon":
+            return '<svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>';
+          case "book":
+            return '<svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/></svg>';
+          case "home":
+            return '<svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>';
+          case "briefcase":
+            return '<svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="14" x="2" y="7" rx="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/></svg>';
+          case "chat":
+            return '<svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>';
+          case "utensils":
+            return '<svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2"/><path d="M7 2v20"/><path d="M21 15V2a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2h3Zm0 0v7"/></svg>';
+          case "train":
+            return '<svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect width="16" height="16" x="4" y="3" rx="2"/><path d="M4 11h16"/><path d="M12 3v8"/><path d="m8 19-2 3"/><path d="m18 22-2-3"/><path d="M8 15h.01"/><path d="M16 15h.01"/></svg>';
+          case "alert":
+            return '<svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>';
+          default:
+            return '<svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg>';
+        }
+      }
+
+      function formatElapsed(ms) {
+        const totalSec = Math.floor(ms / 1000);
+        const mins = Math.floor(totalSec / 60);
+        const secs = totalSec % 60;
+        return String(mins).padStart(2, "0") + ":" + String(secs).padStart(2, "0");
+      }
+
+      // Status Badge updater
+      function updateStatusUI() {
+        let dotClass = "bg-slate-400";
+        let badgeClass = "border-slate-600/60 bg-slate-800/80 text-slate-200";
+        let text = "권한 대기";
+
+        if (state.mode === "demo" && state.isRunning) {
+          dotClass = "bg-sky-400 pulse-dot";
+          badgeClass = "border-sky-400/50 bg-sky-500/15 text-sky-200";
+          text = "데모 모드";
+        } else if (state.mode === "demo" && !state.isRunning) {
+          dotClass = "bg-sky-400";
+          badgeClass = "border-sky-400/40 bg-sky-500/10 text-sky-200";
+          text = "데모 일시정지";
+        } else if (state.permissionState === "requesting") {
+          dotClass = "bg-amber-400 pulse-dot";
+          badgeClass = "border-amber-400/50 bg-amber-500/15 text-amber-200";
+          text = "권한 요청 중";
+        } else if (state.permissionState === "granted") {
+          dotClass = state.isRunning ? "bg-emerald-400 pulse-dot" : "bg-emerald-400";
+          badgeClass = "border-emerald-400/45 bg-emerald-500/15 text-emerald-200";
+          text = "마이크 허용됨";
+        } else if (state.permissionState === "denied") {
+          dotClass = "bg-rose-400";
+          badgeClass = "border-rose-400/50 bg-rose-500/15 text-rose-200";
+          text = "권한 거부됨";
+        } else if (state.permissionState === "unsupported") {
+          dotClass = "bg-orange-400";
+          badgeClass = "border-orange-400/50 bg-orange-500/15 text-orange-200";
+          text = "마이크 미지원";
+        }
+
+        statusDot.className = "w-2 h-2 rounded-full " + dotClass;
+        statusBadge.className = "shrink-0 inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold border transition-colors " + badgeClass;
+        statusText.textContent = text;
+      }
+
+      function showHelp(title, reason) {
+        if (title) helpTitle.textContent = title;
+        if (reason) helpReason.textContent = reason;
+        helpPanel.classList.remove("hidden");
+      }
+
+      function hideHelp() {
+        helpPanel.classList.add("hidden");
+      }
+
+      // Check initial microphone API availability & permission state safely
+      async function probePermission() {
+        const hasApi = !!(navigator.mediaDevices && typeof navigator.mediaDevices.getUserMedia === "function");
+        if (!hasApi) {
+          state.permissionState = "unsupported";
+          updateStatusUI();
+          showHelp(
+            "이 환경에서는 마이크를 사용할 수 없습니다",
+            "현재 브라우저 또는 미리보기 창이 마이크 API(getUserMedia)를 지원하지 않거나 보안 연결(HTTPS)이 아닙니다. 데모 모드로 기능을 체험하거나 독립 HTTPS 창에서 열어 주세요."
+          );
+          return;
+        }
+
+        if (navigator.permissions && typeof navigator.permissions.query === "function") {
+          try {
+            const status = await navigator.permissions.query({ name: "microphone" });
+            if (status.state === "granted") {
+              state.permissionState = "granted";
+            } else if (status.state === "denied") {
+              state.permissionState = "denied";
+            } else {
+              state.permissionState = "prompt";
+            }
+            updateStatusUI();
+
+            status.onchange = () => {
+              if (status.state === "granted") state.permissionState = "granted";
+              else if (status.state === "denied") state.permissionState = "denied";
+              else state.permissionState = "prompt";
+              updateStatusUI();
+            };
+          } catch (e) {
+            // Safari / restricted iframes may throw on permissions.query
+          }
+        }
+      }
+
+      // Render Gauge, Number, Badge, Lifestyle Comparison, Stats
+      function updateReadoutUI() {
+        const db = state.smoothedDb;
+        const meta = getLevelMeta(db);
+
+        if (db === null) {
+          currentDbBig.textContent = "--.-";
+          currentDbBig.className = "tabular-nums text-[56px] sm:text-[62px] font-extrabold leading-none tracking-tight text-slate-300 transition-colors";
+          gaugeActiveArc.style.strokeDashoffset = String(ARC_LENGTH);
+          gaugeActiveArc.setAttribute("stroke", "#334155");
+          gaugeDot.setAttribute("cx", "30");
+          gaugeDot.setAttribute("cy", "148");
+          gaugeDot.setAttribute("fill", "#64748b");
+          statCurrent.textContent = "--";
+        } else {
+          const clamped = clamp(db, 0, 120);
+          const ratio = clamped / 120;
+          const dashOffset = ARC_LENGTH * (1 - ratio);
+
+          currentDbBig.textContent = clamped.toFixed(1);
+          currentDbBig.className = "tabular-nums text-[56px] sm:text-[62px] font-extrabold leading-none tracking-tight transition-colors " + meta.textClass;
+
+          gaugeActiveArc.style.strokeDashoffset = dashOffset.toFixed(2);
+          gaugeActiveArc.setAttribute("stroke", meta.color);
+
+          // Dot position along semi-circle (center 150,148, radius 120, angle PI..0)
+          const angle = Math.PI * (1 - ratio);
+          const x = 150 + 120 * Math.cos(angle);
+          const y = 148 - 120 * Math.sin(angle);
+          gaugeDot.setAttribute("cx", x.toFixed(2));
+          gaugeDot.setAttribute("cy", y.toFixed(2));
+          gaugeDot.setAttribute("fill", meta.color);
+
+          statCurrent.textContent = clamped.toFixed(1);
+        }
+
+        levelBadge.textContent = meta.label;
+        levelBadge.className = "mt-2 inline-flex items-center gap-1.5 rounded-full px-3 py-0.5 text-xs font-bold border transition-colors " +
+          meta.badgeBg + " " + meta.badgeText + " " + meta.badgeBorder;
+
+        compareIconWrap.className = "w-9 h-9 rounded-xl flex items-center justify-center shrink-0 transition-colors " + meta.iconBg;
+        compareIconWrap.innerHTML = getIconSvg(meta.icon);
+        compareText.textContent = meta.compare;
+
+        statMin.textContent = state.minDb === null ? "--" : state.minDb.toFixed(1);
+        statMax.textContent = state.maxDb === null ? "--" : state.maxDb.toFixed(1);
+        statAvg.textContent = state.sampleCount === 0 ? "--" : (state.sumDb / state.sampleCount).toFixed(1);
+        elapsedTime.textContent = formatElapsed(state.elapsedMs);
+      }
+
+      function updateControlUI() {
+        if (state.isRunning) {
+          toggleMeasureBtn.className = "inline-flex items-center justify-center gap-2 rounded-2xl bg-amber-400 hover:bg-amber-300 active:scale-[0.98] text-slate-950 font-bold text-sm py-3.5 px-4 transition-all shadow-lg shadow-amber-500/20";
+          toggleMeasureIcon.innerHTML = '<rect x="6" y="5" width="4" height="14" rx="1"></rect><rect x="14" y="5" width="4" height="14" rx="1"></rect>';
+          toggleMeasureLabel.textContent = "일시정지";
+          liveIndicator.classList.remove("hidden");
+        } else {
+          toggleMeasureBtn.className = "inline-flex items-center justify-center gap-2 rounded-2xl bg-emerald-500 hover:bg-emerald-400 active:scale-[0.98] text-slate-950 font-bold text-sm py-3.5 px-4 transition-all shadow-lg shadow-emerald-500/20";
+          toggleMeasureIcon.innerHTML = '<path d="M8 5v14l11-7z"></path>';
+          toggleMeasureLabel.textContent = state.elapsedMs > 0 ? "측정 재개" : "측정 시작";
+          liveIndicator.classList.add("hidden");
+        }
+
+        const isDemo = state.mode === "demo";
+        demoToggleBtn.setAttribute("aria-checked", String(isDemo));
+        if (isDemo) {
+          demoToggleBtn.classList.remove("bg-slate-700");
+          demoToggleBtn.classList.add("bg-sky-500");
+          demoToggleKnob.classList.remove("translate-x-1");
+          demoToggleKnob.classList.add("translate-x-6");
+          demoPill.classList.remove("hidden");
+          demoScenarios.classList.remove("hidden");
+        } else {
+          demoToggleBtn.classList.remove("bg-sky-500");
+          demoToggleBtn.classList.add("bg-slate-700");
+          demoToggleKnob.classList.remove("translate-x-6");
+          demoToggleKnob.classList.add("translate-x-1");
+          demoPill.classList.add("hidden");
+          demoScenarios.classList.add("hidden");
+        }
+      }
+
+      function updateOffsetUI() {
+        offsetSlider.value = String(state.calibrationOffset);
+        const prefix = state.calibrationOffset > 0 ? "+" : "";
+        offsetValue.textContent = prefix + state.calibrationOffset + " dB";
+      }
+
+      function updateScenarioChips() {
+        scenarioButtons.forEach((btn) => {
+          const active = btn.dataset.scenario === state.demoScenario;
+          btn.className = active
+            ? "scenario-chip shrink-0 rounded-full px-3 py-1 text-[11px] font-semibold border transition-colors bg-sky-500/25 border-sky-400/60 text-sky-200"
+            : "scenario-chip shrink-0 rounded-full px-3 py-1 text-[11px] font-semibold border transition-colors bg-slate-800/80 border-slate-700 text-slate-300";
+        });
+      }
+
+      // Canvas Graph Sizing & Rendering
+      function resizeCanvas() {
+        const rect = trendCanvas.parentElement.getBoundingClientRect();
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const w = Math.max(100, Math.floor(rect.width));
+        const h = Math.max(80, Math.floor(rect.height));
+        if (trendCanvas.width !== w * dpr || trendCanvas.height !== h * dpr) {
+          trendCanvas.width = w * dpr;
+          trendCanvas.height = h * dpr;
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        }
+        drawGraph();
+      }
+
+      function drawGraph() {
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const width = trendCanvas.width / dpr;
+        const height = trendCanvas.height / dpr;
+
+        const padLeft = 34;
+        const padRight = 10;
+        const padTop = 12;
+        const padBottom = 16;
+        const plotW = Math.max(10, width - padLeft - padRight);
+        const plotH = Math.max(10, height - padTop - padBottom);
+
+        ctx.clearRect(0, 0, width, height);
+
+        // Background subtle color bands
+        const yForDb = (db) => padTop + plotH * (1 - clamp(db, 0, 120) / 120);
+
+        // Grid lines at 0, 30, 60, 90, 120
+        const ticks = [30, 60, 90, 120];
+        ctx.font = "600 10px -apple-system, BlinkMacSystemFont, sans-serif";
+        ctx.textAlign = "right";
+        ctx.textBaseline = "middle";
+
+        ticks.forEach((t) => {
+          const y = yForDb(t);
+          ctx.strokeStyle = t === 60 ? "rgba(250, 204, 21, 0.22)" : "rgba(148, 163, 184, 0.14)";
+          ctx.lineWidth = 1;
+          ctx.setLineDash([4, 4]);
+          ctx.beginPath();
+          ctx.moveTo(padLeft, y);
+          ctx.lineTo(width - padRight, y);
+          ctx.stroke();
+
+          ctx.fillStyle = "#64748b";
+          ctx.fillText(String(t), padLeft - 6, y);
+        });
+        ctx.setLineDash([]);
+
+        // Baseline 0 dB
+        ctx.strokeStyle = "rgba(148, 163, 184, 0.22)";
+        ctx.beginPath();
+        ctx.moveTo(padLeft, yForDb(0));
+        ctx.lineTo(width - padRight, yForDb(0));
+        ctx.stroke();
+        ctx.fillStyle = "#64748b";
+        ctx.fillText("0", padLeft - 6, yForDb(0));
+
+        const data = state.history;
+        if (data.length === 0) {
+          ctx.fillStyle = "#64748b";
+          ctx.font = "500 12px -apple-system, BlinkMacSystemFont, sans-serif";
+          ctx.textAlign = "center";
+          ctx.fillText("측정 시작 또는 데모 모드를 켜면 그래프가 표시됩니다", padLeft + plotW / 2, padTop + plotH / 2);
+          return;
+        }
+
+        const stepX = plotW / Math.max(1, MAX_HISTORY - 1);
+        const startOffsetIndex = MAX_HISTORY - data.length;
+
+        // Vertical gradient matching dB zones
+        const lineGrad = ctx.createLinearGradient(0, yForDb(110), 0, yForDb(20));
+        lineGrad.addColorStop(0.0, "#ef4444");
+        lineGrad.addColorStop(0.32, "#f97316");
+        lineGrad.addColorStop(0.62, "#facc15");
+        lineGrad.addColorStop(1.0, "#10b981");
+
+        const fillGrad = ctx.createLinearGradient(0, padTop, 0, padTop + plotH);
+        fillGrad.addColorStop(0.0, "rgba(239, 68, 68, 0.28)");
+        fillGrad.addColorStop(0.35, "rgba(249, 115, 22, 0.22)");
+        fillGrad.addColorStop(0.65, "rgba(250, 204, 21, 0.16)");
+        fillGrad.addColorStop(1.0, "rgba(16, 185, 129, 0.05)");
+
+        // Area fill
+        ctx.beginPath();
+        data.forEach((val, idx) => {
+          const x = padLeft + (startOffsetIndex + idx) * stepX;
+          const y = yForDb(val);
+          if (idx === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        });
+        const lastX = padLeft + (startOffsetIndex + data.length - 1) * stepX;
+        const firstX = padLeft + startOffsetIndex * stepX;
+        ctx.lineTo(lastX, yForDb(0));
+        ctx.lineTo(firstX, yForDb(0));
+        ctx.closePath();
+        ctx.fillStyle = fillGrad;
+        ctx.fill();
+
+        // Line stroke
+        ctx.beginPath();
+        data.forEach((val, idx) => {
+          const x = padLeft + (startOffsetIndex + idx) * stepX;
+          const y = yForDb(val);
+          if (idx === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        });
+        ctx.strokeStyle = lineGrad;
+        ctx.lineWidth = 2.4;
+        ctx.lineJoin = "round";
+        ctx.lineCap = "round";
+        ctx.stroke();
+
+        // Latest point marker
+        const latestVal = data[data.length - 1];
+        const latestY = yForDb(latestVal);
+        const latestMeta = getLevelMeta(latestVal);
+
+        ctx.beginPath();
+        ctx.arc(lastX, latestY, 4.5, 0, Math.PI * 2);
+        ctx.fillStyle = latestMeta.color;
+        ctx.fill();
+        ctx.strokeStyle = "#f8fafc";
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+      }
+
+      // Compute approximate dB from AnalyserNode RMS
+      function readMicDb() {
+        const analyser = state.analyser;
+        if (!analyser) return null;
+
+        let sumSq = 0;
+        let len = 0;
+
+        if (typeof analyser.getFloatTimeDomainData === "function") {
+          if (!state.timeDataFloat || state.timeDataFloat.length !== analyser.fftSize) {
+            state.timeDataFloat = new Float32Array(analyser.fftSize);
+          }
+          analyser.getFloatTimeDomainData(state.timeDataFloat);
+          len = state.timeDataFloat.length;
+          for (let i = 0; i < len; i++) {
+            const sample = state.timeDataFloat[i];
+            sumSq += sample * sample;
+          }
+        } else {
+          if (!state.timeDataByte || state.timeDataByte.length !== analyser.fftSize) {
+            state.timeDataByte = new Uint8Array(analyser.fftSize);
+          }
+          analyser.getByteTimeDomainData(state.timeDataByte);
+          len = state.timeDataByte.length;
+          for (let i = 0; i < len; i++) {
+            const sample = (state.timeDataByte[i] - 128) / 128;
+            sumSq += sample * sample;
+          }
+        }
+
+        const rms = Math.sqrt(sumSq / Math.max(1, len));
+        // Convert digital RMS to approximate dB SPL estimate (baseline 94 dB)
+        const baseDb = 20 * Math.log10(Math.max(rms, 1e-6)) + 94;
+        return clamp(baseDb + state.calibrationOffset, 0, 120);
+      }
+
+      // Simulated Demo dB generator
+      function readDemoDb() {
+        state.demoPhase += 0.14;
+        const p = state.demoPhase;
+        const jitter = (Math.random() - 0.5) * 4.5;
+        let base = 52;
+
+        switch (state.demoScenario) {
+          case "library":
+            base = 33 + Math.sin(p * 0.45) * 3.5 + jitter * 0.6;
+            break;
+          case "talk":
+            base = 59 + Math.sin(p * 0.85) * 7.5 + Math.cos(p * 1.9) * 3.2 + jitter;
+            break;
+          case "restaurant":
+            base = 73 + Math.sin(p * 0.7) * 6.5 + Math.sin(p * 2.1) * 4.0 + jitter * 1.2;
+            break;
+          case "subway":
+            base = 85 + Math.sin(p * 0.55) * 7.0 + Math.cos(p * 1.6) * 4.5 + jitter * 1.3;
+            break;
+          case "auto":
+          default: {
+            // Smooth cycling across all 4 lifestyle ranges
+            const cycle = (Math.sin(p * 0.12) + 1) / 2; // 0..1
+            base = 34 + cycle * 56 + Math.sin(p * 1.2) * 5.2 + jitter;
+            break;
+          }
+        }
+
+        return clamp(base + state.calibrationOffset, 0, 120);
+      }
+
+      // Main animation loop
+      function loop(now) {
+        if (!state.isRunning) {
+          state.rafId = null;
+          return;
+        }
+
+        if (state.lastTickAt > 0) {
+          state.elapsedMs += now - state.lastTickAt;
+        }
+        state.lastTickAt = now;
+
+        const rawDb = state.mode === "demo" ? readDemoDb() : readMicDb();
+        if (rawDb !== null && Number.isFinite(rawDb)) {
+          if (state.smoothedDb === null) {
+            state.smoothedDb = rawDb;
+          } else {
+            // Smooth exponential filter for steady human-readable numbers
+            state.smoothedDb = state.smoothedDb * 0.78 + rawDb * 0.22;
+          }
+          state.currentDb = state.smoothedDb;
+
+          // Record history & stats at 10Hz
+          if (now - state.lastSampleAt >= SAMPLE_INTERVAL_MS) {
+            state.lastSampleAt = now;
+            const sample = clamp(state.smoothedDb, 0, 120);
+
+            if (state.minDb === null || sample < state.minDb) state.minDb = sample;
+            if (state.maxDb === null || sample > state.maxDb) state.maxDb = sample;
+            state.sumDb += sample;
+            state.sampleCount += 1;
+
+            state.history.push(sample);
+            if (state.history.length > MAX_HISTORY) {
+              state.history.shift();
+            }
+
+            drawGraph();
+          }
+
+          updateReadoutUI();
+        }
+
+        state.rafId = requestAnimationFrame(loop);
+      }
+
+      function startLoop() {
+        if (state.rafId) cancelAnimationFrame(state.rafId);
+        state.isRunning = true;
+        state.lastTickAt = performance.now();
+        state.lastSampleAt = 0;
+        updateStatusUI();
+        updateControlUI();
+        state.rafId = requestAnimationFrame(loop);
+      }
+
+      function pauseLoop() {
+        state.isRunning = false;
+        if (state.rafId) {
+          cancelAnimationFrame(state.rafId);
+          state.rafId = null;
+        }
+        state.lastTickAt = 0;
+        updateStatusUI();
+        updateControlUI();
+      }
+
+      function releaseMic() {
+        if (state.mediaStream) {
+          state.mediaStream.getTracks().forEach((track) => {
+            try {
+              track.stop();
+            } catch (e) {
+              // ignore
+            }
+          });
+          state.mediaStream = null;
+        }
+        if (state.audioCtx) {
+          try {
+            state.audioCtx.close();
+          } catch (e) {
+            // ignore
+          }
+          state.audioCtx = null;
+        }
+        state.analyser = null;
+      }
+
+      async function startMicrophone() {
+        if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== "function") {
+          state.permissionState = "unsupported";
+          updateStatusUI();
+          showHelp(
+            "마이크를 지원하지 않는 환경입니다",
+            "현재 브라우저 또는 미리보기 창에서는 마이크 API를 사용할 수 없습니다. 아래 '데모 모드로 체험'을 눌러 화면과 그래프를 미리 확인해 보세요."
+          );
+          return false;
+        }
+
+        state.permissionState = "requesting";
+        updateStatusUI();
+
+        try {
+          let stream;
+          try {
+            stream = await navigator.mediaDevices.getUserMedia({
+              audio: {
+                echoCancellation: false,
+                noiseSuppression: false,
+                autoGainControl: false,
+              },
+            });
+          } catch (constraintErr) {
+            // Fallback for mobile browsers that reject advanced constraints
+            if (constraintErr && constraintErr.name === "OverconstrainedError") {
+              stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+            } else {
+              throw constraintErr;
+            }
+          }
+
+          releaseMic();
+          const AudioCtx = window.AudioContext || window.webkitAudioContext;
+          const audioCtx = new AudioCtx();
+          if (audioCtx.state === "suspended") {
+            await audioCtx.resume();
+          }
+
+          const source = audioCtx.createMediaStreamSource(stream);
+          const analyser = audioCtx.createAnalyser();
+          analyser.fftSize = 2048;
+          analyser.smoothingTimeConstant = 0.5;
+          source.connect(analyser);
+
+          state.mediaStream = stream;
+          state.audioCtx = audioCtx;
+          state.analyser = analyser;
+          state.permissionState = "granted";
+          state.mode = "mic";
+          hideHelp();
+          startLoop();
+          showToast("마이크 측정이 시작되었습니다");
+          return true;
+        } catch (err) {
+          releaseMic();
+          const name = err && err.name ? err.name : "";
+          const msg = err && err.message ? err.message : "";
+
+          if (name === "NotAllowedError" || name === "PermissionDeniedError") {
+            state.permissionState = "denied";
+            showHelp(
+              "마이크 권한이 거부되거나 차단되었습니다",
+              "브라우저 권한이 거부되었거나 앱 미리보기 창(iframe) 정책으로 마이크가 막혀 있습니다. 주소창에서 권한을 허용하거나 독립 HTTPS 창에서 열어 보세요."
+            );
+          } else if (name === "NotFoundError" || name === "DevicesNotFoundError") {
+            state.permissionState = "unsupported";
+            showHelp(
+              "연결된 마이크 장치를 찾을 수 없습니다",
+              "기기 마이크가 연결되어 있는지 확인하거나, 데모 모드로 화면과 그래프를 체험해 보세요."
+            );
+          } else if (name === "SecurityError" || msg.toLowerCase().includes("secure")) {
+            state.permissionState = "unsupported";
+            showHelp(
+              "보안 연결(HTTPS)이 필요합니다",
+              "브라우저 보안 정책상 HTTPS 환경에서만 마이크 접근이 허용됩니다. HTML 파일을 HTTPS 페이지에서 열거나 데모 모드를 이용해 주세요."
+            );
+          } else {
+            state.permissionState = "denied";
+            showHelp(
+              "마이크를 시작하지 못했습니다",
+              "다른 앱이 마이크를 사용 중이거나 미리보기 창에서 접근이 제한되었을 수 있습니다. 데모 모드로 바로 체험해 보세요."
+            );
+          }
+          updateStatusUI();
+          updateControlUI();
+          return false;
+        }
+      }
+
+      function resetStats() {
+        state.minDb = null;
+        state.maxDb = null;
+        state.sumDb = 0;
+        state.sampleCount = 0;
+        state.history = [];
+        state.elapsedMs = 0;
+        if (!state.isRunning) {
+          state.currentDb = null;
+          state.smoothedDb = null;
+        }
+        updateReadoutUI();
+        drawGraph();
+        showToast("측정 기록이 초기화되었습니다");
+      }
+
+      async function toggleMeasure() {
+        if (state.isRunning) {
+          pauseLoop();
+          return;
+        }
+
+        if (state.mode === "demo") {
+          startLoop();
+          return;
+        }
+
+        if (state.mode === "mic" && state.analyser && state.audioCtx) {
+          try {
+            if (state.audioCtx.state === "suspended") {
+              await state.audioCtx.resume();
+            }
+          } catch (e) {
+            // ignore
+          }
+          startLoop();
+          return;
+        }
+
+        await startMicrophone();
+      }
+
+      function toggleDemoMode(forceOn) {
+        const nextOn = typeof forceOn === "boolean" ? forceOn : state.mode !== "demo";
+        if (nextOn) {
+          releaseMic();
+          state.mode = "demo";
+          hideHelp();
+          updateControlUI();
+          startLoop();
+          showToast("데모(시뮬레이션) 모드가 켜졌습니다");
+        } else {
+          pauseLoop();
+          state.mode = "idle";
+          state.smoothedDb = null;
+          state.currentDb = null;
+          updateStatusUI();
+          updateControlUI();
+          updateReadoutUI();
+          drawGraph();
+          showToast("데모 모드가 종료되었습니다");
+        }
+      }
+
+      // Event Listeners
+      toggleMeasureBtn.addEventListener("click", () => {
+        toggleMeasure();
+      });
+
+      resetBtn.addEventListener("click", () => {
+        resetStats();
+      });
+
+      demoToggleBtn.addEventListener("click", () => {
+        toggleDemoMode();
+      });
+
+      helpDemoBtn.addEventListener("click", () => {
+        toggleDemoMode(true);
+      });
+
+      helpRetryBtn.addEventListener("click", () => {
+        toggleDemoMode(false);
+        startMicrophone();
+      });
+
+      statusBadge.addEventListener("click", () => {
+        if (helpPanel.classList.contains("hidden")) {
+          showHelp(
+            "마이크 권한 및 사용 안내",
+            "마이크가 작동하지 않거나 미리보기 창에서 차단된 경우 아래 방법을 따라 설정하거나 데모 모드를 켜세요."
+          );
+        } else {
+          hideHelp();
+        }
+      });
+
+      openHelpBtn.addEventListener("click", () => {
+        showHelp(
+          "마이크 권한 및 사용 안내",
+          "브라우저 권한이 거부되었거나 앱 미리보기 창(iframe) 정책으로 마이크가 막혀 있을 때 참고해 주세요."
+        );
+        helpPanel.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      });
+
+      closeHelpBtn.addEventListener("click", () => {
+        hideHelp();
+      });
+
+      scenarioButtons.forEach((btn) => {
+        btn.addEventListener("click", () => {
+          state.demoScenario = btn.dataset.scenario || "auto";
+          updateScenarioChips();
+        });
+      });
+
+      offsetSlider.addEventListener("input", () => {
+        const val = parseInt(offsetSlider.value, 10);
+        const nextOffset = Number.isNaN(val) ? 0 : clamp(val, -30, 30);
+        const delta = nextOffset - state.calibrationOffset;
+        state.calibrationOffset = nextOffset;
+        saveOffset(nextOffset);
+        updateOffsetUI();
+
+        // Reflect offset instantly when paused with an existing reading
+        if (!state.isRunning && state.smoothedDb !== null) {
+          state.smoothedDb = clamp(state.smoothedDb + delta, 0, 120);
+          updateReadoutUI();
+        }
+      });
+
+      offsetResetBtn.addEventListener("click", () => {
+        state.calibrationOffset = 0;
+        saveOffset(0);
+        updateOffsetUI();
+        showToast("보정 오프셋이 0 dB로 초기화되었습니다");
+      });
+
+      window.addEventListener("resize", () => {
+        resizeCanvas();
+      });
+
+      window.addEventListener("beforeunload", () => {
+        pauseLoop();
+        releaseMic();
+      });
+
+      // Initialize
+      updateOffsetUI();
+      updateScenarioChips();
+      updateStatusUI();
+      updateControlUI();
+      updateReadoutUI();
+      resizeCanvas();
+      probePermission();
+
+      // Observe container resizes for responsive canvas
+      if (typeof ResizeObserver === "function") {
+        const ro = new ResizeObserver(() => resizeCanvas());
+        ro.observe(trendCanvas.parentElement);
+      }
+    })();
+  </script>
+</body>
+</html>
